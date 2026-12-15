@@ -7,6 +7,11 @@
 
 ## 怎么选
 
+**懒得折腾：** 直接下 `dist/游戏汉化工具箱_v1.0.0.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体），
+双击，四个标签页里点点就行，不用装 Python。详见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
+
+**想看代码/自己搭：** 按下面两张表选。
+
 | 你的游戏 | 用哪个方案 | 一句话原理 |
 |---|---|---|
 | RPG Maker（XP/VX/VA/MV/MZ）、Ren'Py 视觉小说、文本存在 json/csv/txt/数据表里 | **方案一：文件汉化** | 扫描文本 → 百度翻译 → 写回文件，自动备份，随时还原 |
@@ -36,9 +41,22 @@
     预翻译提取.py           只统计不花钱，先看看能提取多少
     启动模板/               放到游戏根目录即可用的一键脚本
 
+03-图形版（一键exe）/
+    README.md              图形版用法与命令行参数
+    源码/                   PyInstaller 工程（app.py + service.py + prefill.py + gtcore）
+
 案例-Unity打字机游戏/
     Unity打字机游戏 汉化记录.md  一个 Unity IL2CPP + 打字机游戏的完整排查记录（含踩过的坑）
 ```
+
+## 密钥怎么放（重要）
+
+仓库里**没有任何真实密钥**，只有 `config.example.json` 模板（值是中文占位文字）。三种用法各自把密钥放在自己机器上：
+
+- 图形版：界面里填，存到 `%APPDATA%\GameHanhuaToolkit\config\config.json`
+- 方案一：`config/config.json`（`.gitignore` 已挡掉，不会被提交）
+- 方案二：exe 同目录 `config.json`，或环境变量 `BAIDU_APPID` / `BAIDU_KEY`
+
 
 ## 快速开始
 

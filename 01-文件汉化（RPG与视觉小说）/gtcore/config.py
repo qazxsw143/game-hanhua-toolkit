@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = Path(os.environ.get("GAMEHANHUA_HOME") or Path(__file__).resolve().parent.parent)
 CONFIG_DIR = APP_DIR / "config"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 CACHE_PATH = CONFIG_DIR / "translations.sqlite3"

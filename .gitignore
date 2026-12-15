@@ -24,3 +24,9 @@ BepInEx/plugins/XUnity.ResourceRedirector/
 # 系统杂物
 .DS_Store
 Thumbs.db
+
+# 图形版构建：内置资源与中间产物不入库（下载路径见 assets/说明.md）
+03-图形版（一键exe）/源码/assets/*.zip
+03-图形版（一键exe）/源码/assets/chinese_tmp_font
+03-图形版（一键exe）/源码/build/
+03-图形版（一键exe）/源码/*.spec
