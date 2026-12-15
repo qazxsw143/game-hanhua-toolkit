@@ -7,8 +7,9 @@
 
 ## 怎么选
 
-**懒得折腾：** 直接下 `dist/游戏汉化工具箱_v1.0.0.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体），
-双击，四个标签页里点点就行，不用装 Python。详见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
+**懒得折腾：** 打开 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
+`GameHanhuaToolkit_v1.0.0.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体），双击就能用，不用装 Python。
+四个标签页里点点就行，细节见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
 
 **想看代码/自己搭：** 按下面两张表选。
 
