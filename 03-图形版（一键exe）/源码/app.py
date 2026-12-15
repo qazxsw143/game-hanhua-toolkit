@@ -23,11 +23,13 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -35,17 +37,41 @@ os.environ["GAMEHANHUA_HOME"] = str(HOME)          # 让 gtcore 把配置 / 备�
 
 FROZEN = bool(getattr(sys, "_MEIPASS", None))
 
-# windowed 打包时没有控制台：把 fd 1 接回来，--serve / --prefill 的日志才能被父进程读到
-if sys.stdout is None:
+LOG_FILE = HOME / "运行日志.txt"
+
+
+def _open_log():
     try:
-        sys.stdout = open(1, "w", encoding="utf-8", errors="replace", closefd=False)
-    except Exception:  # noqa: BLE001
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        return open(LOG_FILE, "a", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        return open(os.devnull, "w", encoding="utf-8")
+
+
+# windowed 打包没有控制台：sys.stdout 是 None，直接 print 会抛 Errno 22。
+# 所以没有 stdout 时接到日志文件（不开 fd 1 —— 那种句柄是无效的，一写就崩）。
+if sys.stdout is None:
+    sys.stdout = _open_log()
 if sys.stderr is None:
     sys.stderr = sys.stdout
 for _s in (sys.stdout, sys.stderr):          # 统一 UTF-8，避免 GUI 读子进程日志变乱码
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def say(msg) -> None:
+    """任何情况下都不许因为输出失败把程序带崩。"""
+    line = str(msg)
+    try:
+        print(line, flush=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if sys.stdout is not None and sys.stdout.name != str(LOG_FILE):
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write("%s %s\n" % (time.strftime("%H:%M:%S"), line))
     except Exception:  # noqa: BLE001
         pass
 
@@ -106,9 +132,8 @@ Directory=Translation/{{Lang}}/Text
 LAUNCH_BAT = """@echo off
 chcp 936 >nul
 cd /d "%~dp0"
-start "{title}-本地翻译服务(别关)" /min "{exe}" --serve --game "%~dp0." --port {port}
-ping -n 4 127.0.0.1 >nul
-start "" "%~dp0{game_exe}"
+start "" {cmd} --launch --game "%~dp0." --port {port}
+exit
 """
 
 TOGGLE_BAT = """@echo off
@@ -130,6 +155,131 @@ def write_bat(path: Path, text: str) -> None:
     """cmd 只认带 BOM 或 GBK 的批处理；统一写 CRLF + GBK。"""
     body = "\r\n".join(text.replace("\r\n", "\n").split("\n"))
     path.write_bytes(body.encode("gbk", errors="replace"))
+
+
+# ---------------------------------------------------------------- 配置体检（防卡死）
+# Endpoint / Url / 字体 / 批处理 这几项是「不卡死」的前提：
+# 一旦被改回百度直连，插件又会先塞英文再顶中文，打字机游戏的“播完”事件就不触发了。
+REQUIRED_INI = [
+    ("Service", "Endpoint", "CustomTranslate"),
+    ("Service", "FallbackEndpoint", ""),
+    ("General", "EnableTranslation", "True"),
+    ("General", "Language", "zh-CN"),
+    ("Behaviour", "FallbackFontTextMeshPro", "chinese_tmp_font"),
+    ("Behaviour", "MaxCharactersPerTranslation", "800"),
+    ("Behaviour", "EnableBatching", "True"),
+    ("Behaviour", "ReloadTranslationsOnFileChange", "True"),
+    ("Behaviour", "HandleRichText", "False"),
+    ("Behaviour", "OverrideFont", ""),
+    ("Behaviour", "OverrideFontTextMeshPro", ""),
+    ("Custom", "DisableSpamChecks", "True"),
+    ("TextFrameworks", "EnableTextMeshPro", "True"),
+]
+
+
+def _ini_sections(lines):
+    """返回 [(节名, 标题行号, 正文起, 正文止)]。"""
+    heads = [(i, ln.strip()[1:-1].strip()) for i, ln in enumerate(lines)
+             if ln.strip().startswith("[") and ln.strip().endswith("]")]
+    out = []
+    for n, (i, name) in enumerate(heads):
+        out.append((name, i, i + 1, heads[n + 1][0] if n + 1 < len(heads) else len(lines)))
+    return out
+
+
+def patch_ini(text: str, section: str, key: str, value: str):
+    """把某节某键改成 value，保留文件里其它一切内容。返回 (新文本, 是否改动)。"""
+    lines = text.splitlines()
+    for name, _hidx, bs, be in _ini_sections(lines):
+        if name.lower() != section.lower():
+            continue
+        for i in range(bs, be):
+            raw = lines[i]
+            s = raw.strip()
+            if not s or s[0] in ";#" or "=" not in s:
+                continue
+            if s.split("=", 1)[0].strip().lower() == key.lower():
+                if s.split("=", 1)[1].strip() == value:
+                    return text, False
+                lines[i] = "%s=%s" % (key, value)
+                return "\n".join(lines) + "\n", True
+        at = bs
+        for i in range(be - 1, bs - 1, -1):
+            if lines[i].strip():
+                at = i + 1
+                break
+        lines.insert(at, "%s=%s" % (key, value))
+        return "\n".join(lines) + "\n", True
+    tail = "\n".join(lines).rstrip("\n")
+    block = "[%s]\n%s=%s\n" % (section, key, value)
+    return (tail + "\n\n" + block) if tail else block, True
+
+
+def ensure_ini(game: Path, port: int, log=print, write: bool = True):
+    """体检并修复插件配置。返回 (配置路径, 被修正项列表)。"""
+    ini = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
+    want = [(s, k, v) for s, k, v in REQUIRED_INI]
+    want.append(("Custom", "Url", "http://127.0.0.1:%d/" % port))
+    if not ini.exists():
+        if write:
+            ini.parent.mkdir(parents=True, exist_ok=True)
+            ini.write_text(INI_TEMPLATE.format(port=port), encoding="utf-8")
+            log("  没找到插件配置，已按模板生成（Endpoint=CustomTranslate → 本机服务）")
+        return ini, ["(生成整份配置)"]
+    text = ini.read_text(encoding="utf-8", errors="replace")
+    fixed = []
+    for section, key, value in want:
+        text, changed = patch_ini(text, section, key, value)
+        if changed:
+            fixed.append("%s / %s = %s" % (section, key, value or "(空)"))
+    if fixed and write:
+        shutil.copy2(ini, ini.with_name(ini.name + ".bak_" + time.strftime("%Y%m%d_%H%M%S")))
+        ini.write_text(text, encoding="utf-8")
+        log("  已修正插件配置 %d 处（Endpoint 被改回百度直连会导致剧情卡死）：" % len(fixed))
+        for f in fixed:
+            log("    · %s" % f)
+    return ini, fixed
+
+
+def probe_service(port: int, timeout: float = 1.5) -> bool:
+    """探一下本地翻译服务是否活着、是否本工具这一版。"""
+    base = "http://127.0.0.1:%d/" % port
+    try:
+        with urllib.request.urlopen(base + "?ping=1", timeout=timeout) as r:
+            body = r.read().decode("utf-8", "replace").strip()
+        if body == "pong":
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+    try:                                    # 老版本服务没有 ping，退回回显测试
+        with urllib.request.urlopen("%s?text=%s" % (base, urllib.parse.quote("__hh_ping__")),
+                                    timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace").strip() == "__hh_ping__"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def alert(title: str, msg: str) -> None:
+    """windowed 打包没有控制台，用系统弹窗把问题说出来。"""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, msg, title, 0x40)
+    except Exception:  # noqa: BLE001
+        print(msg, flush=True)
+
+
+def cache_size(game: Path) -> int:
+    text_dir = game / "BepInEx" / "Translation" / "zh-CN" / "Text"
+    n = 0
+    if text_dir.exists():
+        for p in text_dir.glob("*.txt"):
+            try:
+                for line in p.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                    if "=" in line and not line.lstrip().startswith("//"):
+                        n += 1
+            except OSError:
+                pass
+    return n
 
 
 # ---------------------------------------------------------------- 运行时安装
@@ -217,12 +367,12 @@ def install_runtime(game: Path, port: int, log) -> bool:
     log("  Endpoint=CustomTranslate → http://127.0.0.1:%d/" % port)
 
     log("6/6 生成一键脚本…")
-    exe = sys.executable if FROZEN else res("app.py")
-    game_exe = info["exe"] or "Game.exe"
+    cmd = ('"%s"' % sys.executable) if FROZEN else ('"%s" "%s"' % (sys.executable, res("app.py")))
     write_bat(game / "开始游戏（本地翻译）.bat",
-              LAUNCH_BAT.format(title=APP_NAME, exe=exe, port=port, game_exe=game_exe))
+              LAUNCH_BAT.format(cmd=cmd, port=port))
     write_bat(game / "开关汉化.bat", TOGGLE_BAT)
     log("  开始游戏（本地翻译）.bat / 开关汉化.bat 已放到游戏根目录")
+    log("  启动脚本会自动体检配置、拉起服务、确认服务通了再开游戏。")
     log("完成。以后双击「开始游戏（本地翻译）.bat」即可。")
     return True
 
@@ -542,12 +692,33 @@ def run_gui() -> int:
     def play():
         d = e_dir_b.get().strip()
         lg = log_to(log_b)
-        bat = Path(d) / "开始游戏（本地翻译）.bat"
+        if not Path(d).is_dir():
+            lg("先选游戏目录。")
+            return
+        game = Path(d)
+        info = inspect_game(game)
+        if not info["installed"]:
+            messagebox.showwarning(APP_NAME, "这个目录还没装汉化，先点「一键安装汉化」。")
+            return
+        c = save_settings(quiet=True)
+        if not (c.get("appid") and c.get("key")):
+            if not messagebox.askyesno(APP_NAME, "还没填百度 APPID / 密钥。\n\n"
+                                                "现在玩不会卡，但没翻过的句子会一直是英文。\n仍然启动吗？"):
+                nb.select(tab_cfg)
+                return
+        else:
+            n = cache_size(game)
+            if n < 50 and not messagebox.askyesno(
+                    APP_NAME, "译文词库几乎是空的（%d 条）。\n\n"
+                              "现在进游戏，第一遍读到的都是英文，同一句第二次出现才会变中文；"
+                              "剧情是一遍过的，等于看不到中文。\n\n建议先点「预翻译填充」把整部游戏翻完再玩。\n\n仍然直接启动吗？" % n):
+                return
+        bat = game / "开始游戏（本地翻译）.bat"
         if not bat.exists():
-            lg("先点「一键安装」，会生成启动脚本。")
+            lg("这个目录没有启动脚本，先点「一键安装」生成一份。")
             return
         subprocess.Popen(["cmd", "/c", str(bat)], cwd=d)
-        lg("已启动：服务窗口最小化在任务栏，玩的时候别关它。")
+        lg("已启动：脚本会先体检配置、拉起本地翻译服务，确认服务通了才开游戏。")
 
     def toggle():
         d = e_dir_b.get().strip()
@@ -608,6 +779,28 @@ def run_gui() -> int:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def doctor():
+        lg = log_to(log_b)
+        d = e_dir_b.get().strip()
+        if not Path(d).is_dir():
+            lg("先选游戏目录。")
+            return
+
+        def work():
+            try:
+                cmd = ([sys.executable] if FROZEN else [sys.executable, str(res("app.py"))]) + \
+                      ["--doctor", "--game", d, "--port", str(state["port"])]
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, encoding="utf-8", errors="replace")
+                for line in p.stdout:
+                    lg(line.rstrip())
+                p.wait()
+                q.put(("__unity__", None))
+            except Exception:  # noqa: BLE001
+                lg(traceback.format_exc())
+
+        threading.Thread(target=work, daemon=True).start()
+
     rowb = ttk.Frame(tab_b)
     rowb.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
     bi = ttk.Button(rowb, text="一键安装汉化", command=install)
@@ -620,6 +813,7 @@ def run_gui() -> int:
     bo.pack(side="left", padx=6)
     bu = ttk.Button(rowb, text="卸载汉化", command=uninstall)
     bu.pack(side="left")
+    ttk.Button(rowb, text="配置体检", command=doctor).pack(side="left", padx=6)
     ttk.Button(tab_b, text="浏览…", command=pick_b).grid(row=1, column=3, sticky="w")
 
     # ---------------- 本地服务
@@ -685,12 +879,26 @@ def run_gui() -> int:
            "  插件遇到没翻过的句子会先塞英文，几百毫秒后把中文顶上去——打字机已经按英文字符数\n"
            "  在播了，中途换字符串，“播完”条件永远不成立。表现是 NPC 发呆、没有选项、画面能动\n"
            "  但剧情不走，日志里还一行异常都没有。服务让未收录的句子原样返回，从根上消除这次替换。\n\n"
+           "v1.0.1 起的三道保险：\n"
+           "  · 每次启动先体检插件配置，Endpoint / Url 被改回百度直连会自动修回来\n"
+           "  · 先拉起本地翻译服务并确认真的通了，再开游戏；服务随游戏退出自动关掉\n"
+           "  · 没填密钥、或词库还是空的时候会明显提醒，避免“进游戏发现全是英文”\n\n"
            "配置与备份都在这台电脑上：\n  %s\n\n"
            "免责：仅用于你拥有或有权限修改的游戏副本；请遵守当地法律与游戏授权协议，\n"
            "不要分发汉化后的游戏本体。本项目不含游戏资源与任何密钥。\n\n"
            "第三方组件：BepInEx（LGPL-2.1）、XUnity.AutoTranslator（MIT）、\n"
            "中文字体包 MoeFont for XUnity（源自开源中文字体，详见上游许可）。" % (APP_NAME, VERSION, HOME))
     ttk.Label(tab_d, text=txt, justify="left", wraplength=880).pack(anchor="w")
+
+    def open_log():
+        try:
+            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            LOG_FILE.touch(exist_ok=True)
+            os.startfile(str(LOG_FILE))  # noqa: S606
+        except Exception as e:  # noqa: BLE001
+            messagebox.showinfo(APP_NAME, "日志文件：%s\n（%s）" % (LOG_FILE, e))
+
+    ttk.Button(tab_d, text="打开运行日志", command=open_log).pack(anchor="w", pady=(14, 0))
 
     # ---------------- 事件循环
     def pump_queue():
@@ -720,6 +928,18 @@ def run_gui() -> int:
             e.insert(0, str(state["game"]))
         refresh_engine()
         refresh_unity()
+
+    if not (cfg.get("appid") and cfg.get("key")):
+        nb.select(tab_cfg)
+
+        def _first_run():
+            messagebox.showinfo(APP_NAME, "第一次用，照这个顺序走：\n\n"
+                                          "1. 现在这一页填百度 APPID 和密钥，点「测试接口」，能返回中文就说明通了\n"
+                                          "2. 切到「运行时汉化」，选游戏目录（有 GameAssembly.dll 那一层）→ 一键安装汉化\n"
+                                          "3. 点「预翻译填充」，让它把整部游戏翻完（关窗口就停，可以分几次跑）\n"
+                                          "4. 以后直接双击游戏目录里的「开始游戏（本地翻译）.bat」\n\n"
+                                          "不填密钥也能进游戏：剧情不会卡住，但没翻过的句子会一直是英文。")
+        root.after(400, _first_run)
 
     def on_close():
         stop_srv()
@@ -788,6 +1008,138 @@ def cli_check() -> int:
     return 0 if ok else 1
 
 
+def _opt(argv, name, default=None):
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+    return default
+
+
+def _service_cmd(game: Path, port: int):
+    return ([sys.executable] if FROZEN else [sys.executable, str(res("app.py"))]) + \
+           ["--serve", "--game", str(game), "--port", str(port)]
+
+
+def cli_launch(argv) -> int:
+    """启动前先体检：配置修好 → 服务拉起并确认通了 → 才开游戏；游戏退了顺手关服务。"""
+    game = Path(_opt(argv, "--game", ".")).resolve()
+    port = int(_opt(argv, "--port", "8765") or 8765)
+    no_start = "--no-start" in argv
+    started = None
+
+    say("=== %s v%s 启动检查 ===" % (APP_NAME, VERSION))
+    if not game.is_dir():
+        alert(APP_NAME, "找不到游戏目录：\n%s" % game)
+        return 2
+    info = inspect_game(game)
+    if not info["installed"]:
+        alert(APP_NAME, "这个目录还没装汉化插件。\n\n请先打开「游戏汉化工具箱」→ 运行时汉化 → 一键安装汉化，"
+                        "装完再用游戏目录里的启动脚本进游戏。")
+        return 3
+    if not (game / "chinese_tmp_font").exists():
+        say("提醒：目录里没有 chinese_tmp_font，中文可能显示成方框，重新点一次「一键安装」可以补上。")
+
+    ensure_ini(game, port, say)                  # ← 体检 + 修复 endpoint
+
+    if probe_service(port):
+        say("本地翻译服务已在运行（端口 %d）。" % port)
+    else:
+        say("本地翻译服务没在跑，正在拉起…")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            started = subprocess.Popen(_service_cmd(game, port),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, creationflags=flags)
+        except Exception as e:  # noqa: BLE001
+            say("拉起失败：%s" % e)
+        for _ in range(40):
+            if probe_service(port, 1.0):
+                break
+            if started is not None and started.poll() is not None:
+                break
+            time.sleep(0.5)
+        if probe_service(port, 1.5):
+            say("服务已就绪，进游戏后不会再出现译文迟到的卡死。")
+        else:
+            say("服务没起来。")
+            alert(APP_NAME, "本地翻译服务没能启动。\n\n"
+                            "游戏可以照常玩、剧情不会卡住，但没翻过的句子会显示英文。\n\n"
+                            "常见原因：端口 %d 被占用，或被杀毒软件拦了。\n"
+                            "可以先在工具箱「本地翻译服务」页手动启动确认。\n\n"
+                            "日志：%s" % (port, LOG_FILE))
+
+    if info["exe"] is None:
+        alert(APP_NAME, "这个目录里没找到游戏主程序 exe，启动脚本没法用。")
+        return 4
+    if no_start:
+        say("（--no-start）按测试模式结束，不启动游戏。")
+        if started is not None and started.poll() is None:
+            started.terminate()
+        return 0
+    say("启动游戏：%s" % info["exe"])
+    try:
+        proc = subprocess.Popen([str(game / info["exe"])], cwd=str(game))
+    except Exception as e:  # noqa: BLE001
+        alert(APP_NAME, "游戏启动失败：%s" % e)
+        return 5
+    proc.wait()
+    if started is not None and started.poll() is None:
+        # 有些游戏的主程序是个启动器，会另起进程继续跑；等几秒确认真的退了再关服务
+        time.sleep(3)
+        if not _proc_running(info["exe"]):
+            started.terminate()
+            say("游戏已退出，同时关掉本次拉起的翻译服务。")
+        else:
+            say("游戏窗口关了但进程还在，翻译服务先留着。")
+    return 0
+
+
+def _proc_running(name: str) -> bool:
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq %s" % name, "/NH"],
+                             capture_output=True, text=True, timeout=10).stdout
+        return name.lower() in out.lower()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def cli_doctor(argv) -> int:
+    """不启动游戏，只输出一份体检报告，方便远程排查。"""
+    game = Path(_opt(argv, "--game", ".")).resolve()
+    port = int(_opt(argv, "--port", "8765") or 8765)
+    problems = []
+    print("=== %s v%s 体检报告 ===" % (APP_NAME, VERSION), flush=True)
+    print("游戏目录：%s" % game)
+    if not game.is_dir():
+        print("  目录不存在")
+        return 2
+    info = inspect_game(game)
+    print("  主程序：%s" % (info["exe"] or "未找到"))
+    print("  引擎：%s" % ("Unity IL2CPP" if info["il2cpp"] else ("Unity（Mono）" if info["unity"] else "不像 Unity")))
+    print("  插件已装：%s" % ("是" if info["installed"] else "否"))
+    print("  winhttp.dll：%s" % ("在" if (game / "winhttp.dll").exists() else "不在（汉化没启用）"))
+    print("  中文字体：%s" % ("在" if (game / "chinese_tmp_font").exists() else "缺失（会显示方框）"))
+    ini, fixed = ensure_ini(game, port, lambda m: print(m, flush=True))
+    print("  配置文件：%s" % ini)
+    print("  本次修正：%s" % ("、".join(fixed) if fixed else "无需修正"))
+    print("  服务状态：%s" % ("运行中，端口 %d" % port if probe_service(port) else "未运行（启动游戏时会自动拉起）"))
+    print("  译文词库：%d 条" % cache_size(game))
+    c = load_config()
+    has_key = bool(c.get("appid") and c.get("key"))
+    print("  百度密钥：%s" % ("已填" if has_key else "未填（新句子会保持英文）"))
+    if not info["installed"]:
+        problems.append("插件没装：点「一键安装汉化」")
+    if not (game / "chinese_tmp_font").exists():
+        problems.append("字体缺失：点「一键安装汉化」补上，否则方框字")
+    if not has_key:
+        problems.append("密钥没填：设置页填 APPID/密钥，否则不会自动补译")
+    if cache_size(game) < 50:
+        problems.append("词库几乎是空的：先跑「预翻译填充」，否则第一遍是英文")
+    print("结论：%s" % ("一切正常" if not problems else "；".join(problems)))
+    return 0 if not problems else 1
+
+
 def main() -> int:
     argv = sys.argv[1:]
     if argv and argv[0] == "--serve":
@@ -796,6 +1148,10 @@ def main() -> int:
         return cli_prefill(argv[1:])
     if argv and argv[0] == "--check":
         return cli_check()
+    if argv and argv[0] == "--launch":
+        return cli_launch(argv[1:])
+    if argv and argv[0] == "--doctor":
+        return cli_doctor(argv[1:])
     if argv and argv[0] == "--install-runtime":
         game = Path(argv[1])
         port = 8765
@@ -808,4 +1164,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001
+        _tb = traceback.format_exc()
+        say(_tb)
+        alert(APP_NAME, "工具出错了，详细信息已写进运行日志：\n%s\n\n%s" % (LOG_FILE, _tb[-500:]))
+        sys.exit(1)

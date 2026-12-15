@@ -265,7 +265,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            self._handle(b'', parse_qs(urlparse(self.path).query), plain=True)
+            query = parse_qs(urlparse(self.path).query)
+            if "ping" in query:                 # 启动脚本用它确认服务真的通了
+                self._send("pong", True)
+                return
+            self._handle(b'', query, plain=True)
         except Exception as e:  # noqa: BLE001
             print('[错误] %s: %s' % (type(e).__name__, e), flush=True)
 
