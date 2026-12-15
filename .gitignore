@@ -1,0 +1,26 @@
+# 密钥：只保留示例，真实配置绝不入库
+config/config.json
+config.json
+.env
+
+# 运行产物
+__pycache__/
+*.py[cod]
+config/translations.sqlite3
+config/*.sqlite3
+output/
+backups/
+BepInEx/Translation/**/本地补齐.txt
+BepInEx/LogOutput.log
+*.log
+
+# 游戏与依赖大件，不入库
+*.assets
+*.bundle
+*.zip
+dotnet/
+BepInEx/plugins/XUnity.ResourceRedirector/
+
+# 系统杂物
+.DS_Store
+Thumbs.db

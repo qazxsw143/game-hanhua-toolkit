@@ -1,0 +1,11 @@
+{
+  "appid": "在这里填百度翻译开放平台的 APPID",
+  "key": "在这里填对应的密钥",
+  "source_lang": "auto",
+  "target_lang": "zh",
+  "qps": 1.0,
+  "max_text_length": 500,
+  "engine_override": "",
+  "use_glossary": true,
+  "extra_skip_regex": []
+}
