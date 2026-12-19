@@ -55,6 +55,7 @@
 03-图形版（一键exe）/
     README.md              图形版用法与命令行参数
     源码/                   PyInstaller 工程（app.py + service.py + prefill.py + gtcore）
+    字体插件源码/            HanhuaTmpFontFix（C# / BepInEx 插件，补 TMP 中文字体），dotnet build 即可
 
 案例-Unity打字机游戏/
     Unity打字机游戏 汉化记录.md  一个 Unity IL2CPP + 打字机游戏的完整排查记录（含踩过的坑）
