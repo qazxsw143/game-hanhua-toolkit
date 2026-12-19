@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -319,6 +319,117 @@ def extract_zip(zip_path: Path, dest: Path, log) -> int:
     return n
 
 
+def ensure_unity_libs(game: Path, log) -> bool:
+    """补齐 IL2CPP 版 BepInEx 生成 interop 所需的 Unity 基础库。
+
+    很多整合包里 BepInEx.cfg 的 UnityBaseLibrariesSource 指向第三方镜像，
+    对非热门 Unity 版本直接 404，结果 interop 生成失败、插件全部不加载。
+    这里从 BepInEx 官方 NuGet 源取对应版本，落成本地 {版本}.zip，配置改成只认本地文件。
+    """
+    libs = game / "BepInEx" / "unity-libs"
+    cfg = game / "BepInEx" / "config" / "BepInEx.cfg"
+    if not (game / "GameAssembly.dll").exists():
+        return True                      # Mono 版用不上
+
+    ver = None
+    for data in game.glob("*_Data"):
+        ggm = data / "globalgamemanagers"
+        if not ggm.exists():
+            continue
+        try:
+            head = ggm.read_bytes()[:8192]
+        except OSError:
+            continue
+        m = re.search(rb"(\d{4}\.\d+\.\d+[abfp]\d+)", head)
+        if m:
+            ver = m.group(1).decode("ascii")
+            break
+    if not ver:
+        log("  没能从 globalgamemanagers 读出 Unity 版本，跳过基础库；若插件全不加载，请手动放基础库。")
+        return False
+
+    short = re.sub(r"[abfp]\d+$", "", ver)
+    zip_name = "%s.zip" % short
+    libs.mkdir(parents=True, exist_ok=True)
+    zip_path = libs / zip_name
+
+    ok = zip_path.exists() and zip_path.stat().st_size > 20000
+    if ok:
+        log("  Unity %s 的基础库已存在：%s" % (ver, zip_name))
+    else:
+        url = ("https://nuget.bepinex.dev/v3/package/unityengine.modules/%s/"
+               "unityengine.modules.%s.nupkg" % (short, short))
+        log("  下载 Unity %s 基础库（BepInEx 官方源）…" % ver)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "GameHanhuaToolkit"})
+            with urllib.request.urlopen(req, timeout=90) as r:
+                blob = r.read()
+            import io
+            names = []
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                for item in z.infolist():
+                    if item.filename.startswith("lib/netstandard2.0/") and item.filename.endswith(".dll"):
+                        names.append(item.filename)
+                        if not (libs / Path(item.filename).name).exists():
+                            (libs / Path(item.filename).name).write_bytes(z.read(item))
+            if not names:
+                log("  下载到的包里没有程序集，放弃。")
+                return False
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+                for name in names:
+                    z.write(libs / Path(name).name, Path(name).name)
+            log("  已写入 %d 个基础库程序集 → %s" % (len(names), zip_name))
+            ok = True
+        except Exception as e:                       # noqa: BLE001
+            log("  下载失败：%s" % e)
+            log("  办法：手动下载 %s 放进 %s，或把 BepInEx.cfg 里 UnityBaseLibrariesSource 改成可用地址。" % (zip_name, libs))
+
+    if cfg.exists():
+        try:
+            text = cfg.read_text(encoding="utf-8-sig", errors="replace")
+            new = re.sub(r"(?m)^(\s*UnityBaseLibrariesSource\s*=\s*).*$",
+                         lambda m: m.group(1) + zip_name, text)
+            if new != text:
+                cfg.write_text(new, encoding="utf-8")
+                log("  BepInEx.cfg：UnityBaseLibrariesSource → %s" % zip_name)
+        except OSError as e:
+            log("  改 BepInEx.cfg 失败：%s" % e)
+
+    return ok
+
+
+def install_font_fix(game: Path, log) -> bool:
+    """放入中文字体修复插件 + 一份 TTF。
+
+    说明：不少 IL2CPP 游戏把 AssetBundle / 系统字体相关接口裁掉了，
+    XUnity 自带的 FallbackFontTextMeshPro 会直接 NRE，界面全是方块。
+    HanhuaTmpFontFix 走 Font.Internal_CreateFontFromPath + TMP_FontAsset.CreateFontAsset，
+    在主线程生成动态中文图集并挂到所有字体资源的 fallback 表上。
+    """
+    dll = res("assets/hanhua_tmpfont.dll")
+    if not dll.exists():
+        log("  内置字体插件缺失（assets/hanhua_tmpfont.dll），跳过")
+        return False
+    dst = game / "BepInEx" / "plugins" / "HanhuaTmpFontFix.dll"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(dll, dst)
+    log("  已放入字体修复插件 HanhuaTmpFontFix.dll")
+
+    font_dst = game / "hanhua_font.ttf"
+    if font_dst.exists() and font_dst.stat().st_size > 1024 * 1024:
+        log("  已有 hanhua_font.ttf，跳过")
+        return True
+    windir = Path(os.environ.get("WINDIR") or r"C:\Windows")
+    for name in ("simhei.ttf", "Deng.ttf", "simkai.ttf", "simfang.ttf", "simsunb.ttf"):
+        src = windir / "Fonts" / name
+        if src.exists():
+            shutil.copy2(src, font_dst)
+            log("  已复制系统字体 %s → hanhua_font.ttf（%.1f MB）" % (name, src.stat().st_size / 1048576))
+            return True
+    log("  系统里没找到黑体/等线等中文字体，请自行放一个 hanhua_font.ttf 到游戏根目录")
+    return False
+
+
 def install_runtime(game: Path, port: int, log) -> bool:
     info = inspect_game(game)
     if not info["unity"]:
@@ -332,12 +443,12 @@ def install_runtime(game: Path, port: int, log) -> bool:
         log("提示：没找到 GameAssembly.dll —— 这是 Mono 版 Unity，BepInEx 需要换成 Mono 的包，")
         log("      本 exe 内置的是 IL2CPP 包。Mono 游戏建议走「文件汉化」或手动换包。")
 
-    log("1/6 安装 BepInEx 6（IL2CPP x64）…")
+    log("1/8 安装 BepInEx 6（IL2CPP x64）…")
     extract_zip(res("assets/bepinex.zip"), game, log)
-    log("2/6 安装 XUnity.AutoTranslator 5.6.4…")
+    log("2/8 安装 XUnity.AutoTranslator 5.6.4…")
     extract_zip(res("assets/xunity.zip"), game, log)
 
-    log("3/6 处理多余组件…")
+    log("3/8 处理多余组件…")
     rr = game / "BepInEx" / "plugins" / "XUnity.ResourceRedirector"
     if rr.exists():
         target = game / "BepInEx" / "plugins_disabled"
@@ -348,16 +459,21 @@ def install_runtime(game: Path, port: int, log) -> bool:
             shutil.move(str(rr), str(target / rr.name))
         log("  ResourceRedirector 已挪到 plugins_disabled（本方案用不到）")
 
-    log("4/6 放中文字体（解决方块字）…")
+    log("4/8 补齐 Unity 基础库（interop 生成必需）…")
+    ensure_unity_libs(game, log)
+
+    log("5/8 放中文字体（解决方块字）…")
     font_src = res("assets/chinese_tmp_font")
     font_dst = game / "chinese_tmp_font"
-    if font_dst.exists() and font_dst.stat().st_size == font_src.stat().st_size:
-        log("  已有 chinese_tmp_font，跳过")
-    else:
-        shutil.copy2(font_src, font_dst)
-        log("  已放置 chinese_tmp_font（%.1f MB）" % (font_src.stat().st_size / 1048576))
+    if font_src.exists():
+        if font_dst.exists() and font_dst.stat().st_size == font_src.stat().st_size:
+            log("  已有 chinese_tmp_font，跳过")
+        else:
+            shutil.copy2(font_src, font_dst)
+            log("  已放置 chinese_tmp_font（%.1f MB）" % (font_src.stat().st_size / 1048576))
+    install_font_fix(game, log)
 
-    log("5/6 写插件配置…")
+    log("6/8 写插件配置…")
     cfg_dir = game / "BepInEx" / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     ini = cfg_dir / "AutoTranslatorConfig.ini"
@@ -366,14 +482,15 @@ def install_runtime(game: Path, port: int, log) -> bool:
     ini.write_text(INI_TEMPLATE.format(port=port), encoding="utf-8")
     log("  Endpoint=CustomTranslate → http://127.0.0.1:%d/" % port)
 
-    log("6/6 生成一键脚本…")
+    log("7/8 生成一键脚本…")
     cmd = ('"%s"' % sys.executable) if FROZEN else ('"%s" "%s"' % (sys.executable, res("app.py")))
     write_bat(game / "开始游戏（本地翻译）.bat",
               LAUNCH_BAT.format(cmd=cmd, port=port))
     write_bat(game / "开关汉化.bat", TOGGLE_BAT)
     log("  开始游戏（本地翻译）.bat / 开关汉化.bat 已放到游戏根目录")
     log("  启动脚本会自动体检配置、拉起服务、确认服务通了再开游戏。")
-    log("完成。以后双击「开始游戏（本地翻译）.bat」即可。")
+    log("8/8 完成。以后双击「开始游戏（本地翻译）.bat」即可。")
+    log("  首次启动 BepInEx 要生成 interop，会慢 1~3 分钟并自动重启一次，属正常。")
     return True
 
 

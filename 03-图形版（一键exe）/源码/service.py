@@ -62,17 +62,55 @@ STATS = {'hit': 0, 'miss': 0, 'translated': 0, 'failed': 0}
 STATE = {'text_dir': None, 'stamp': None, 'translator': None, 'warned': False}
 
 
+def _ini_value(path, section, key):
+    """从 ini 里取某个节某个键的值（不依赖 configparser 的宽容度）。"""
+    try:
+        cur = None
+        for line in path.read_text(encoding='utf-8-sig', errors='replace').splitlines():
+            s = line.strip()
+            if not s or s[0] in ';#':
+                continue
+            if s.startswith('[') and s.endswith(']'):
+                cur = s[1:-1].strip().lower()
+                continue
+            if cur == section.lower() and '=' in s:
+                k, v = s.split('=', 1)
+                if k.strip().lower() == key.lower():
+                    return v.strip()
+    except OSError:
+        pass
+    return None
+
+
 def resolve_text_dir(args) -> Path:
     if args.dir:
         return Path(args.dir)
+    roots = []
     if args.game:
-        root = Path(args.game)
-        for cand in (root / 'BepInEx' / 'Translation' / 'zh-CN' / 'Text',
-                     root / 'Translation' / 'zh-CN' / 'Text'):
+        roots.append(Path(args.game))
+    roots.append(HERE)
+
+    for root in roots:
+        lang = 'zh-CN'
+        sub = 'Translation'
+        ini = root / 'BepInEx' / 'config' / 'AutoTranslatorConfig.ini'
+        if ini.exists():
+            lang = _ini_value(ini, 'General', 'Language') or lang
+            d = _ini_value(ini, 'Files', 'Directory') or 'Translation/{Lang}/Text'
+            d = d.replace('{Lang}', lang).replace('\\', '/')
+            if d.startswith('Translation') and not d.startswith('BepInEx'):
+                pass
+            cand = root / 'BepInEx' / d
             if cand.exists():
                 return cand
-        return root / 'BepInEx' / 'Translation' / 'zh-CN' / 'Text'
-    return HERE / 'Translation' / 'zh-CN' / 'Text'
+        for cand in (root / 'BepInEx' / sub / lang / 'Text',
+                     root / 'BepInEx' / sub / 'zh-CN' / 'Text',
+                     root / sub / lang / 'Text'):
+            if cand.exists():
+                return cand
+
+    base = roots[0] if args.game else HERE
+    return base / 'BepInEx' / 'Translation' / 'zh-CN' / 'Text'
 
 
 def load_config(args) -> dict:
@@ -303,9 +341,14 @@ def main() -> int:
 
     text_dir = resolve_text_dir(args)
     if not text_dir.exists():
-        print('找不到译文目录：%s' % text_dir)
-        print('请用 --game 指游戏根目录，或 --dir 指 BepInEx\\Translation\\zh-CN\\Text')
-        return 2
+        try:
+            text_dir.mkdir(parents=True, exist_ok=True)
+            print('译文目录不存在，已自动创建：%s' % text_dir)
+        except OSError as e:
+            print('找不到译文目录：%s' % text_dir)
+            print('创建也失败了：%s' % e)
+            print('请用 --game 指游戏根目录，或 --dir 指 BepInEx\\Translation\\zh-CN\\Text')
+            return 2
     STATE['text_dir'] = text_dir
 
     cfg = load_config(args)

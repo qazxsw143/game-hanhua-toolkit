@@ -8,7 +8,7 @@
 ## 怎么选
 
 **懒得折腾：** 打开 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
-`GameHanhuaToolkit_v1.0.4.exe`（约 100 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器 + UnityPy 全依赖），双击就能用，不用装 Python。
+`GameHanhuaToolkit_v1.0.5.exe`（约 100 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器 + UnityPy 全依赖），双击就能用，不用装 Python。
 四个标签页里点点就行，细节见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
 
 **下完先按这个顺序走（新手 3 步）：**
@@ -110,6 +110,18 @@ py -3 cli.py revert "D:\Games\SomeGame"
 2. 日常玩：`Endpoint=CustomTranslate` 指向本地服务，双击一键脚本启动游戏。
 3. 想更完整：用 `预翻译填充.py` 先把台词扫出来翻好，再玩。
 
+一键安装会顺手做两件以前要手工折腾的事（v1.0.5）：
+
+- **补齐 Unity 基础库**：整合包里的 `UnityBaseLibrariesSource` 常指向第三方镜像，冷门 Unity 版本直接 404，
+  于是 Il2CppInterop 生成不出来、`UnityEngine.CoreModule` 加载失败、日志里 `Unable to execute IL2CPP chainloader`。
+  现在按游戏的 Unity 版本去 BepInEx 官方 NuGet 取 `UnityEngine.Modules`，落成 `BepInEx/unity-libs/<版本>.zip`，
+  并把配置改成只认本地文件。
+- **装字体修复插件**：不少 IL2CPP 游戏把 `AssetBundle.*` 和 `Font.CreateDynamicFontFromOSFont` 裁掉了，
+  XUnity 自带的 `FallbackFontTextMeshPro` 必然 `NullReferenceException`，界面全是方块。
+  `HanhuaTmpFontFix.dll` 改走 `Font.Internal_CreateFontFromPath` + `TMP_FontAsset.CreateFontAsset`，
+  在主线程造一份动态中文图集，挂到 `TMP_Settings` 和每个字体资源的 fallback 表上（默认用系统黑体，
+  复制成游戏根目录的 `hanhua_font.ttf`，不随包分发字体文件）。
+
 ## 为什么会有「本地翻译服务」这一层
 
 这是本项目里最有价值的一块，也是踩了最多坑才定位到的。
@@ -150,6 +162,7 @@ py -3 cli.py revert "D:\Games\SomeGame"
 
 ## 更新日志
 
+- **v1.0.5**：把 IL2CPP Unity 游戏从"能装"做到"真能用"。① 自动补齐 Unity 基础库：整合包里的镜像地址对 2020.3.35 这类版本返回 404，interop 生成失败导致所有插件不加载（日志里是 `Unable to execute IL2CPP chainloader` / 找不到 `UnityEngine.CoreModule`），现在按游戏 Unity 版本从 BepInEx 官方 NuGet 下载 `UnityEngine.Modules`，落成本地 `<版本>.zip` 并改写 `UnityBaseLibrariesSource`；② 新增 `HanhuaTmpFontFix.dll` 字体修复插件：针对被裁掉 `AssetBundle.*` / `Font.CreateDynamicFontFromOSFont` 的游戏，用 `Font.Internal_CreateFontFromPath` + `TMP_FontAsset.CreateFontAsset` 在主线程生成动态中文图集并挂进所有字体资源的 fallback 表，彻底解决"译文有了但界面全是方块"；③ 本地翻译服务不再因为 `BepInEx/Translation/zh-CN/Text` 不存在就直接退出，改为自动创建，并按 `AutoTranslatorConfig.ini` 里的 `Language` / `Directory` 定位译文目录。
 - **v1.0.4**：修掉「Unity 游戏一点扫描就报 `ModuleNotFoundError: No module named 'PIL'`」——打 v1.0.3 时为了压体积把 Pillow 写进了 PyInstaller 的 `excludes`，而 UnityPy 在 import 阶段就要用它，所以打包版一碰 Unity 游戏必崩。现在把 UnityPy → PIL → `astc_encoder` / `texture2ddecoder` 整条链完整收进包里，`archspec` 的 CPU 数据表也一并带上（缺了会在 import 时抛 `FileNotFoundError`，比缺模块更难查）。同时：打包版报错文案不再让你「pip 安装」，直接指到 Releases；新增 `--scan <游戏目录>` 只扫描不写入，方便确认某个游戏到底能不能解析。
 - **v1.0.3**：Ren'Py 做成通用流程，新游戏不用再单独配置——① 归档里只有 `.rpyc` 时内置 unrpyc（MIT）自动反编译，`work/` 做缓存，不污染游戏目录；② 自动注入中文字体（从本机系统字体挑，生成 `zzz_hanhua_font.rpy`，不随包分发字体文件），解决"中文全是方框"；③ 自动合并游戏自带 `game/tl` 翻译，并过滤 `tl/None` 与 old==new 的空翻译；④ screen 里没包 `_()` 的 `text/textbutton/Confirm` 文字也能扫到；⑤ 写回校验改成逐行抢救，坏一行不再丢掉整个文件；⑥ 新增 `--selftest` 自检。
 - **v1.0.2**：重写 Ren'Py（视觉小说）适配器 —— 从「行首关键字黑名单」改成「代码块作用域 + 白名单」，只翻对白、menu 选项和 `_("...")` 界面文字，写回前逐行校验"引号外一个字符都不许变"，校验不过就整个文件放弃写入；修补 CRLF/BOM 被改写、译文里的 `{}` `[]` 被当成文本标签、引号未转义等问题。
