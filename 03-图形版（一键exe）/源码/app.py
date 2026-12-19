@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -125,6 +125,10 @@ EnableFairyGUI=False
 Url=http://127.0.0.1:{port}/
 DisableSpamChecks=True
 
+[Baidu]
+BaiduAppId=
+BaiduAppSecret=
+
 [Files]
 Directory=Translation/{{Lang}}/Text
 """
@@ -161,7 +165,6 @@ def write_bat(path: Path, text: str) -> None:
 # Endpoint / Url / 字体 / 批处理 这几项是「不卡死」的前提：
 # 一旦被改回百度直连，插件又会先塞英文再顶中文，打字机游戏的“播完”事件就不触发了。
 REQUIRED_INI = [
-    ("Service", "Endpoint", "CustomTranslate"),
     ("Service", "FallbackEndpoint", ""),
     ("General", "EnableTranslation", "True"),
     ("General", "Language", "zh-CN"),
@@ -179,8 +182,11 @@ REQUIRED_INI = [
 
 def _ini_sections(lines):
     """返回 [(节名, 标题行号, 正文起, 正文止)]。"""
-    heads = [(i, ln.strip()[1:-1].strip()) for i, ln in enumerate(lines)
-             if ln.strip().startswith("[") and ln.strip().endswith("]")]
+    heads = []
+    for i, ln in enumerate(lines):
+        s = ln.strip().lstrip("\ufeff")
+        if s.startswith("[") and s.endswith("]"):
+            heads.append((i, s[1:-1].strip()))
     out = []
     for n, (i, name) in enumerate(heads):
         out.append((name, i, i + 1, heads[n + 1][0] if n + 1 < len(heads) else len(lines)))
@@ -189,6 +195,7 @@ def _ini_sections(lines):
 
 def patch_ini(text: str, section: str, key: str, value: str):
     """把某节某键改成 value，保留文件里其它一切内容。返回 (新文本, 是否改动)。"""
+    text = text.lstrip("\ufeff")
     lines = text.splitlines()
     for name, _hidx, bs, be in _ini_sections(lines):
         if name.lower() != section.lower():
@@ -215,27 +222,53 @@ def patch_ini(text: str, section: str, key: str, value: str):
     return (tail + "\n\n" + block) if tail else block, True
 
 
-def ensure_ini(game: Path, port: int, log=print, write: bool = True):
-    """体检并修复插件配置。返回 (配置路径, 被修正项列表)。"""
+MODE_LABELS = {
+    "local": "本地优先（稳，不卡）",
+    "direct": "直连百度（快，打字机剧情可能卡）",
+}
+
+
+def get_mode(cfg=None) -> str:
+    cfg = cfg if cfg is not None else load_config()
+    mode = (cfg.get("mode") or "local").strip().lower()
+    return mode if mode in MODE_LABELS else "local"
+
+
+def ensure_ini(game: Path, port: int, log=print, write: bool = True, mode: str = None):
+    """体检并修复插件配置。mode=local 走本机服务，mode=direct 走百度直连。"""
+    cfg = load_config()
+    mode = mode or get_mode(cfg)
     ini = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
     want = [(s, k, v) for s, k, v in REQUIRED_INI]
-    want.append(("Custom", "Url", "http://127.0.0.1:%d/" % port))
+    if mode == "direct":
+        want.append(("Service", "Endpoint", "BaiduTranslate"))
+        want.append(("Baidu", "BaiduAppId", cfg.get("appid", "") or ""))
+        want.append(("Baidu", "BaiduAppSecret", cfg.get("key", "") or ""))
+    else:
+        want.append(("Service", "Endpoint", "CustomTranslate"))
+        want.append(("Custom", "Url", "http://127.0.0.1:%d/" % port))
     if not ini.exists():
         if write:
             ini.parent.mkdir(parents=True, exist_ok=True)
             ini.write_text(INI_TEMPLATE.format(port=port), encoding="utf-8")
-            log("  没找到插件配置，已按模板生成（Endpoint=CustomTranslate → 本机服务）")
-        return ini, ["(生成整份配置)"]
-    text = ini.read_text(encoding="utf-8", errors="replace")
+            log("  没找到插件配置，已按模板生成（%s）" % MODE_LABELS[mode])
+        text = INI_TEMPLATE.format(port=port)
+    else:
+        text = ini.read_text(encoding="utf-8-sig", errors="replace")
     fixed = []
     for section, key, value in want:
         text, changed = patch_ini(text, section, key, value)
         if changed:
             fixed.append("%s / %s = %s" % (section, key, value or "(空)"))
+    if mode == "direct" and not (cfg.get("appid") and cfg.get("key")):
+        log("  注意：直连百度需要 appid/key，现在配置里是空的，插件会一直显示英文。")
     if fixed and write:
         shutil.copy2(ini, ini.with_name(ini.name + ".bak_" + time.strftime("%Y%m%d_%H%M%S")))
         ini.write_text(text, encoding="utf-8")
-        log("  已修正插件配置 %d 处（Endpoint 被改回百度直连会导致剧情卡死）：" % len(fixed))
+        if mode == "direct":
+            log("  已按「直连百度」修正插件配置 %d 处（打字机剧情有卡的风险）：" % len(fixed))
+        else:
+            log("  已修正插件配置 %d 处（Endpoint 被改回百度直连会导致剧情卡死）：" % len(fixed))
         for f in fixed:
             log("    · %s" % f)
     return ini, fixed
@@ -474,13 +507,18 @@ def install_runtime(game: Path, port: int, log) -> bool:
     install_font_fix(game, log)
 
     log("6/8 写插件配置…")
+    mode = get_mode()
     cfg_dir = game / "BepInEx" / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     ini = cfg_dir / "AutoTranslatorConfig.ini"
     if ini.exists():
         shutil.copy2(ini, ini.with_suffix(".ini.bak_%s" % time.strftime("%Y%m%d_%H%M%S")))
     ini.write_text(INI_TEMPLATE.format(port=port), encoding="utf-8")
-    log("  Endpoint=CustomTranslate → http://127.0.0.1:%d/" % port)
+    ensure_ini(game, port, log, mode=mode)
+    if mode == "direct":
+        log("  翻译方式：直连百度（中文来得快，但打字机剧情有卡的风险）")
+    else:
+        log("  Endpoint=CustomTranslate → http://127.0.0.1:%d/" % port)
 
     log("7/8 生成一键脚本…")
     cmd = ('"%s"' % sys.executable) if FROZEN else ('"%s" "%s"' % (sys.executable, res("app.py")))
@@ -958,6 +996,32 @@ def run_gui() -> int:
     ttk.Button(rowb, text="配置体检", command=doctor).pack(side="left", padx=6)
     ttk.Button(tab_b, text="浏览…", command=pick_b).grid(row=1, column=3, sticky="w")
 
+    # ---------------- 翻译方式（本地优先 / 直连百度）
+    rowm = ttk.LabelFrame(tab_b, text=" 翻译方式 ", padding=(10, 6))
+    rowm.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+    v_mode = tk.StringVar(value=get_mode())
+
+    def apply_mode():
+        m = v_mode.get()
+        cfg = load_config()
+        cfg["mode"] = m
+        save_config(cfg)
+        lg = log_to(log_b)
+        lg("翻译方式：%s" % MODE_LABELS[m])
+        d = e_dir_b.get().strip()
+        if Path(d).is_dir():
+            try:
+                ensure_ini(Path(d), state["port"], lg, mode=m)
+            except Exception:  # noqa: BLE001
+                lg(traceback.format_exc())
+
+    ttk.Radiobutton(rowm, text="本地优先（稳，不卡）", value="local",
+                    variable=v_mode, command=apply_mode).pack(side="left")
+    ttk.Radiobutton(rowm, text="直连百度（中文更快，打字机剧情可能卡）", value="direct",
+                    variable=v_mode, command=apply_mode).pack(side="left", padx=(16, 0))
+    ttk.Label(rowm, text="切换后重新启动游戏生效；切回「本地优先」可随时消除卡顿。",
+              foreground="#777").pack(side="left", padx=(16, 0))
+
     # ---------------- 本地服务
     tab_c = ttk.Frame(nb, padding=16)
     nb.add(tab_c, text=" 4. 本地翻译服务 ")
@@ -1254,8 +1318,11 @@ def cli_launch(argv) -> int:
         say("提醒：目录里没有 chinese_tmp_font，中文可能显示成方框，重新点一次「一键安装」可以补上。")
 
     ensure_ini(game, port, say)                  # ← 体检 + 修复 endpoint
+    mode = get_mode()
 
-    if probe_service(port):
+    if mode == "direct":
+        say("翻译方式：直连百度（不走本机服务；中文来得快，打字机剧情可能卡）。")
+    elif probe_service(port):
         say("本地翻译服务已在运行（端口 %d）。" % port)
     else:
         say("本地翻译服务没在跑，正在拉起…")
@@ -1353,8 +1420,35 @@ def cli_doctor(argv) -> int:
     return 0 if not problems else 1
 
 
+def cli_mode(argv) -> int:
+    cfg = load_config()
+    if "--set" not in argv:
+        print("当前翻译方式：%s（%s）" % (get_mode(cfg), MODE_LABELS[get_mode(cfg)]))
+        print("用法：--mode --set <local|direct> [--game <游戏目录>] [--port 8765]")
+        for k, v in MODE_LABELS.items():
+            print("  %-7s %s" % (k, v))
+        return 0
+    want = (argv[argv.index("--set") + 1] if argv.index("--set") + 1 < len(argv) else "").strip().lower()
+    if want not in MODE_LABELS:
+        print("只能填 local 或 direct。")
+        return 2
+    cfg["mode"] = want
+    save_config(cfg)
+    print("翻译方式已设为：%s" % MODE_LABELS[want])
+    g = _opt(argv, "--game", "")
+    if g:
+        port = int(_opt(argv, "--port", "8765") or 8765)
+        ini, fixed = ensure_ini(Path(g), port, print, mode=want)
+        print("已更新 %s（改动 %d 处）" % (ini, len(fixed)))
+    else:
+        print("游戏目录里的 AutoTranslatorConfig.ini 下次启动会自动按新模式体检修正。")
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
+    if argv and argv[0] == "--mode":
+        return cli_mode(argv[1:])
     if argv and argv[0] == "--serve":
         return cli_serve(argv[1:])
     if argv and argv[0] == "--prefill":

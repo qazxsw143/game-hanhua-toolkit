@@ -8,7 +8,7 @@
 ## 怎么选
 
 **懒得折腾：** 打开 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
-`GameHanhuaToolkit_v1.0.6.exe`（约 100 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器 + UnityPy 全依赖），双击就能用，不用装 Python。
+`GameHanhuaToolkit_v1.0.7.exe`（约 100 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器 + UnityPy 全依赖），双击就能用，不用装 Python。
 四个标签页里点点就行，细节见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
 
 **下完先按这个顺序走（新手 3 步）：**
@@ -163,6 +163,7 @@ py -3 cli.py revert "D:\Games\SomeGame"
 
 ## 更新日志
 
+- **v1.0.7**：新增「翻译方式」开关（工具箱第 3 页单选，或 `--mode --set local|direct --game <目录>`）。`local`（默认）走本机服务：命中缓存秒回中文，未收录先回英文、后台补译，绝不卡打字机剧情；`direct` 让插件直接调百度，新句子也很快出中文，但替换发生在打字机播放期间，剧情有卡的风险，可一键切回。另修掉 ini 带 BOM 时首个 `[Service]` 匹配不到、导致重复追加段落的问题。
 - **v1.0.6**：把 `FallbackFontTextMeshPro` 默认置空。在剥离了 `AssetBundle` 接口的 IL2CPP 游戏里，XUnity 每次启动都会打印 `An error occurred while loading text mesh pro fallback font: chinese_tmp_font` + `NullReferenceException`，中文显示其实早就由 `HanhuaTmpFontFix.dll` 接管，这条只是日志噪音；现在安装模板与体检项都改为空值，日志干净了。功能与 v1.0.5 完全一致。
 - **v1.0.5**：把 IL2CPP Unity 游戏从"能装"做到"真能用"。① 自动补齐 Unity 基础库：整合包里的镜像地址对 2020.3.35 这类版本返回 404，interop 生成失败导致所有插件不加载（日志里是 `Unable to execute IL2CPP chainloader` / 找不到 `UnityEngine.CoreModule`），现在按游戏 Unity 版本从 BepInEx 官方 NuGet 下载 `UnityEngine.Modules`，落成本地 `<版本>.zip` 并改写 `UnityBaseLibrariesSource`；② 新增 `HanhuaTmpFontFix.dll` 字体修复插件：针对被裁掉 `AssetBundle.*` / `Font.CreateDynamicFontFromOSFont` 的游戏，用 `Font.Internal_CreateFontFromPath` + `TMP_FontAsset.CreateFontAsset` 在主线程生成动态中文图集并挂进所有字体资源的 fallback 表，彻底解决"译文有了但界面全是方块"；③ 本地翻译服务不再因为 `BepInEx/Translation/zh-CN/Text` 不存在就直接退出，改为自动创建，并按 `AutoTranslatorConfig.ini` 里的 `Language` / `Directory` 定位译文目录。
 - **v1.0.4**：修掉「Unity 游戏一点扫描就报 `ModuleNotFoundError: No module named 'PIL'`」——打 v1.0.3 时为了压体积把 Pillow 写进了 PyInstaller 的 `excludes`，而 UnityPy 在 import 阶段就要用它，所以打包版一碰 Unity 游戏必崩。现在把 UnityPy → PIL → `astc_encoder` / `texture2ddecoder` 整条链完整收进包里，`archspec` 的 CPU 数据表也一并带上（缺了会在 import 时抛 `FileNotFoundError`，比缺模块更难查）。同时：打包版报错文案不再让你「pip 安装」，直接指到 Releases；新增 `--scan <游戏目录>` 只扫描不写入，方便确认某个游戏到底能不能解析。

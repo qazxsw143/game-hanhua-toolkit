@@ -27,6 +27,7 @@ DEFAULTS = {
     "inject_font": True,       # 汉化后自动换中文字库（否则中文全是方框）
     "merge_tl": True,          # 合并游戏自带的 game/tl 翻译
     "cjk_font": "",            # 指定用哪款中文字体（留空＝自动挑本机黑体/雅黑）
+    "mode": "local",           # 运行时翻译方式：local=本地服务优先（稳）/ direct=直连百度（快）
 }
 
 # 百度翻译支持的语言代码（常用）
