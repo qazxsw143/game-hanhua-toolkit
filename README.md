@@ -8,7 +8,7 @@
 ## 怎么选
 
 **懒得折腾：** 打开 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
-`GameHanhuaToolkit_v1.0.3.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器），双击就能用，不用装 Python。
+`GameHanhuaToolkit_v1.0.4.exe`（约 100 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器 + UnityPy 全依赖），双击就能用，不用装 Python。
 四个标签页里点点就行，细节见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
 
 **下完先按这个顺序走（新手 3 步）：**
@@ -150,6 +150,7 @@ py -3 cli.py revert "D:\Games\SomeGame"
 
 ## 更新日志
 
+- **v1.0.4**：修掉「Unity 游戏一点扫描就报 `ModuleNotFoundError: No module named 'PIL'`」——打 v1.0.3 时为了压体积把 Pillow 写进了 PyInstaller 的 `excludes`，而 UnityPy 在 import 阶段就要用它，所以打包版一碰 Unity 游戏必崩。现在把 UnityPy → PIL → `astc_encoder` / `texture2ddecoder` 整条链完整收进包里，`archspec` 的 CPU 数据表也一并带上（缺了会在 import 时抛 `FileNotFoundError`，比缺模块更难查）。同时：打包版报错文案不再让你「pip 安装」，直接指到 Releases；新增 `--scan <游戏目录>` 只扫描不写入，方便确认某个游戏到底能不能解析。
 - **v1.0.3**：Ren'Py 做成通用流程，新游戏不用再单独配置——① 归档里只有 `.rpyc` 时内置 unrpyc（MIT）自动反编译，`work/` 做缓存，不污染游戏目录；② 自动注入中文字体（从本机系统字体挑，生成 `zzz_hanhua_font.rpy`，不随包分发字体文件），解决"中文全是方框"；③ 自动合并游戏自带 `game/tl` 翻译，并过滤 `tl/None` 与 old==new 的空翻译；④ screen 里没包 `_()` 的 `text/textbutton/Confirm` 文字也能扫到；⑤ 写回校验改成逐行抢救，坏一行不再丢掉整个文件；⑥ 新增 `--selftest` 自检。
 - **v1.0.2**：重写 Ren'Py（视觉小说）适配器 —— 从「行首关键字黑名单」改成「代码块作用域 + 白名单」，只翻对白、menu 选项和 `_("...")` 界面文字，写回前逐行校验"引号外一个字符都不许变"，校验不过就整个文件放弃写入；修补 CRLF/BOM 被改写、译文里的 `{}` `[]` 被当成文本标签、引号未转义等问题。
 - **v1.0.1**：加启动前配置体检、服务健康检查、首次使用引导；修掉窗口版在无控制台环境下 `print` 抛 `Errno 22` 导致启动检查崩溃的问题；启动脚本改为后台服务 + 游戏退出自动关闭服务。

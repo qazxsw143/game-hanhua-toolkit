@@ -107,6 +107,18 @@ class UnityAdapter(EngineAdapter):
             except Exception as exc:  # noqa: BLE001 - 缺包或依赖 DLL 加载失败
                 import sys
 
+                frozen = bool(getattr(sys, "frozen", False))
+                if frozen:
+                    raise RuntimeError(
+                        "Unity 资源库加载失败（打包版缺依赖）。\n\n"
+                        "当前程序：%s\n"
+                        "原因：%s: %s\n\n"
+                        "这是发行版自身的打包问题，装 pip 包修不了。\n"
+                        "请到 GitHub 下载 v1.0.4 或更新版本：\n"
+                        "https://github.com/qazxsw143/game-hanhua-toolkit/releases\n\n"
+                        "急着用可以先换成源码版运行：python app.py"
+                        % (sys.executable, type(exc).__name__, exc)
+                    ) from exc
                 raise RuntimeError(
                     "缺 UnityPy，无法读 Unity 资源。\n\n"
                     "当前解释器：%s\n"
@@ -161,6 +173,7 @@ class UnityAdapter(EngineAdapter):
         textasset_count = 0
         mono_total = 0
         typetree_ok = 0
+        read_fail = 0
         for path in files:
             try:
                 env = UnityPy.load(str(path))
@@ -185,7 +198,13 @@ class UnityAdapter(EngineAdapter):
                     data = obj.read()
                     text = getattr(data, "m_Script", None)
                     name = getattr(data, "m_Name", "") or ""
-                except Exception:
+                except Exception as e:  # noqa: BLE001 - 单个对象坏了不影响整体
+                    if read_fail < 3:
+                        read_fail += 1
+                        self.log(
+                            "读取 TextAsset 失败（path_id=%s）：%s: %s"
+                            % (getattr(obj, "path_id", "?"), type(e).__name__, e)
+                        )
                     continue
                 if isinstance(text, bytes):
                     try:

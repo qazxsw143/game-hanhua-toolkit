@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -1014,12 +1014,48 @@ def cli_selftest() -> int:
         put("engine detect: %s" % detect_engine(HOME if Path(HOME).is_dir() else Path(".")))
     except Exception as e:  # noqa: BLE001
         put("engine: FAIL %s" % e)
+    # Unity 链路：UnityPy → PIL → astc_encoder / texture2ddecoder
+    try:
+        import UnityPy  # noqa: F401
+        put("UnityPy import: OK")
+        import PIL
+        put("PIL: %s" % PIL.__version__)
+        import astc_encoder  # noqa: F401
+        put("astc_encoder: OK")
+        import texture2ddecoder  # noqa: F401
+        put("texture2ddecoder: OK")
+        from gtcore.engines.unity import UnityAdapter
+        put("unity adapter: %s" % UnityAdapter.name)
+    except Exception as e:  # noqa: BLE001
+        put("unity chain: FAIL %s: %s" % (type(e).__name__, e))
     out = HOME / "自检结果.txt"
     try:
         out.write_text("\n".join(lines), encoding="utf-8")
         put("written -> %s" % out)
     except OSError:
         pass
+    return 0
+
+
+def cli_scan(argv) -> int:
+    """只扫描、不写入：验证某个游戏目录能被正确解析（排查报错用）。"""
+    from gtcore.config import load_config
+    from gtcore.pipeline import Pipeline
+
+    if not argv:
+        print("用法：游戏汉化工具箱.exe --scan <游戏目录> [--engine unity|renpy|generic]")
+        return 2
+    game = Path(argv[0])
+    if not game.is_dir():
+        print("目录不存在：%s" % game)
+        return 2
+    engine = argv[argv.index("--engine") + 1] if "--engine" in argv else None
+    pipe = Pipeline(game, load_config(), log=lambda m: print(m, flush=True))
+    units = pipe.scan(engine)
+    print("引擎：%s" % pipe.stats["engine"])
+    print("条目：%d（去重 %d）" % (len(units), pipe.stats["unique"]))
+    for u in units[:10]:
+        print("  - %s" % u.text.replace("\n", " ")[:60])
     return 0
 
 
@@ -1210,6 +1246,8 @@ def main() -> int:
         return cli_check()
     if argv and argv[0] == "--selftest":
         return cli_selftest()
+    if argv and argv[0] == "--scan":
+        return cli_scan(argv[1:])
     if argv and argv[0] == "--launch":
         return cli_launch(argv[1:])
     if argv and argv[0] == "--doctor":
