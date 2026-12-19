@@ -3,10 +3,14 @@
 
 a = Analysis(
     ['app.py'],
-    pathex=[],
+    pathex=['.', 'gtcore/vendor/unrpyc'],
     binaries=[],
-    datas=[('assets', 'assets')],
-    hiddenimports=['service', 'prefill', 'gtcore.engines'],
+    datas=[('assets', 'assets'),
+           ('gtcore/vendor/unrpyc', 'gtcore/vendor/unrpyc')],
+    hiddenimports=['service', 'prefill', 'gtcore.engines',
+                   'gtcore.renpypatch', 'unrpyc', 'deobfuscate',
+                   'decompiler', 'decompiler.magic', 'decompiler.util',
+                   'decompiler.renpycompat'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

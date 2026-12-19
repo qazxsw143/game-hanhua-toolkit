@@ -8,7 +8,7 @@
 ## 怎么选
 
 **懒得折腾：** 打开 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
-`GameHanhuaToolkit_v1.0.1.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体），双击就能用，不用装 Python。
+`GameHanhuaToolkit_v1.0.3.exe`（约 92 MB，内置 BepInEx + XUnity + 中文字体 + Ren'Py 反编译器），双击就能用，不用装 Python。
 四个标签页里点点就行，细节见 [`03-图形版（一键exe）`](03-图形版（一键exe）/README.md)。
 
 **下完先按这个顺序走（新手 3 步）：**
@@ -78,10 +78,20 @@
 3. 界面里填百度 APPID / 密钥，选游戏目录，按顺序点：**扫描 → 翻译写入**。
 4. 想改词就在 `config/术语表.csv` 里加一行，人工优先于机器翻译。不满意随时点「还原备份」。
 
-**Ren'Py（视觉小说）注意**：v1.0.2 起只翻三类东西——`label:` 块里的对白、`menu:` 里的选项、`_("...")` 包起来的界面文字。
-`screen` / `image` / `transform` / `init python` 等代码块里的双引号（资源名、屏幕名、字典键、`ConditionSwitch` 的判断式）
-一律不碰；写回前还会逐行核对"引号外的代码是否一字未变"，不过关就放弃这个文件、日志里写明原因。
-所以宁可少翻几句，也不会把 `Play("hovered")` 翻成 `Play("悬停")` 那种语法级事故。
+**Ren'Py（视觉小说）注意**：v1.0.3 起 Ren'Py 是"开箱即用"的，不用再为每款游戏单独配：
+
+| 情况 | 工具自动做的事 |
+|---|---|
+| 剧本打成 `.rpa` 归档，里面是 `.rpy` | 直接从归档里读，译文写成散 `.rpy` 覆盖（归档一个字节不动） |
+| 剧本只有 `.rpyc`（编译后），无论在归档里还是散着 | 用内置的 [unrpyc](https://github.com/CensoredUsername/unrpyc)（MIT）反编译成 `.rpy` 再翻，缓存放 `work/` 不污染游戏 |
+| 任何 Ren'Py 游戏 | 自动从你本机系统字体里挑一款中文字库（黑体→等线→雅黑），生成 `game/zzz_hanhua_font.rpy` 做字体替换；不换字库中文必然是方框 |
+| 游戏自带 `game/tl/<语言>/` 翻译 | 自动合并已有译文当预置，不重复调接口；`tl/None`（原文模板）和 old==new 的空翻译会跳过 |
+
+翻哪些文字：`label:` 里的对白、`menu:` 选项、`_("...")`、以及 screen 里 `text "..."` / `textbutton "..."` / `Confirm("...")` 这类能看见的字符串。
+代码参数（资源名、屏幕名、字典键、`ConditionSwitch` 判断式）一律不碰；写回前逐行核对"引号外一字未变"，
+不过关时只丢掉那一行并写日志（v1.0.3 起不再整文件放弃）。
+
+**注意**：主菜单这种把文字画进 PNG 的界面（比如标题、Play/Quit 按钮），是图片上的像素，文本层永远翻不到，需要改图才行。
 
 命令行等价：
 
@@ -140,6 +150,7 @@ py -3 cli.py revert "D:\Games\SomeGame"
 
 ## 更新日志
 
+- **v1.0.3**：Ren'Py 做成通用流程，新游戏不用再单独配置——① 归档里只有 `.rpyc` 时内置 unrpyc（MIT）自动反编译，`work/` 做缓存，不污染游戏目录；② 自动注入中文字体（从本机系统字体挑，生成 `zzz_hanhua_font.rpy`，不随包分发字体文件），解决"中文全是方框"；③ 自动合并游戏自带 `game/tl` 翻译，并过滤 `tl/None` 与 old==new 的空翻译；④ screen 里没包 `_()` 的 `text/textbutton/Confirm` 文字也能扫到；⑤ 写回校验改成逐行抢救，坏一行不再丢掉整个文件；⑥ 新增 `--selftest` 自检。
 - **v1.0.2**：重写 Ren'Py（视觉小说）适配器 —— 从「行首关键字黑名单」改成「代码块作用域 + 白名单」，只翻对白、menu 选项和 `_("...")` 界面文字，写回前逐行校验"引号外一个字符都不许变"，校验不过就整个文件放弃写入；修补 CRLF/BOM 被改写、译文里的 `{}` `[]` 被当成文本标签、引号未转义等问题。
 - **v1.0.1**：加启动前配置体检、服务健康检查、首次使用引导；修掉窗口版在无控制台环境下 `print` 抛 `Errno 22` 导致启动检查崩溃的问题；启动脚本改为后台服务 + 游戏退出自动关闭服务。
 - **v1.0.0**：首个单文件 exe，两套方案 + 本地翻译服务打包在一起。
@@ -154,11 +165,16 @@ py -3 cli.py revert "D:\Games\SomeGame"
 | 忘了用一键脚本，直接双击 exe | 服务没起 → 插件请求不到译文 → 界面全英文（不卡）。用脚本重开 |
 | 出了奇怪的错，想看现场 | 「关于」页点「打开运行日志」，或看 `%APPDATA%\GameHanhuaToolkit\运行日志.txt` |
 | 百度报 `54003` / `54004` | 限速或额度用完。标准版 1 次/秒，`qps` 别乱调高 |
-| 图片上的美术字不翻 | 文字烘进贴图了，本工具不处理 |
-| 想彻底卸载 | 删 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx\`、`dotnet\`、字体文件即可，存档不受影响 |
+| 图片上的美术字不翻 | 文字烘进贴图了，本工具不处理（主菜单按钮大多是这种） |
+| Ren'Py 翻完还是英文 | 先看日志有没有「反编译失败」；再看是不是界面文字画在 PNG 里 |
+| Ren'Py 中文全是方框 | 「设置」页确认勾了「自动换中文字体」，或手动「指定字体…」挑一款中文字体后重新翻译写入 |
+| 想彻底卸载 | 删 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx\`、`dotnet\`、字体文件即可，存档不受影响；Ren'Py 删 `game/zzz_hanhua_font.rpy`、`game/fonts/CnFix.ttf` 并还原备份 |
 
 ## 免责
 
 - 本工具只做这件事：把文本发给你自己的翻译 API 账号、把译文写回你自己的游戏副本。
 - 请遵守你所在地区的法律与游戏的授权协议，不要分发汉化后的游戏本体。
-- 项目不含任何游戏资源、字体文件或 API 密钥。
+- 项目不含任何游戏资源、字体文件或 API 密钥；中文字体取自玩家本机系统字体，不随包分发。
+- 内置的 `.rpyc` 反编译器是 [unrpyc](https://github.com/CensoredUsername/unrpyc)（MIT，© 2012-2024 Yuri K. Schlesner, CensoredUsername, Jackmcbarn），
+  许可全文见 `03-图形版（一键exe）/源码/gtcore/vendor/unrpyc/LICENSE-unrpyc.txt`。
+

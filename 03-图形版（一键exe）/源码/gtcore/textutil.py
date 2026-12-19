@@ -28,7 +28,7 @@ PLACEHOLDER_PATTERNS = [
     r"%[0-9]+\$[sd]",                            # %1$s
     r"%[0-9]*[sdifxX@]",                         # %s %d
     r"\{[^{}\n]{0,48}\}",                        # {0} {name} {GOLD}
-    r"\[[A-Za-z_][A-Za-z0-9_.\-:]{0,24}\]",      # [name] [player.name]
+    r"\[[A-Za-z_][A-Za-z0-9_.\-:!]{0,32}\]",      # [name] [player.name] [config.version!t]
     r"\$[A-Za-z_][A-Za-z0-9_]{0,24}\$?",         # $var
     r"<[0-9]{1,2}>",                             # <0> 占位
 ]
@@ -102,7 +102,9 @@ def looks_translatable(
 
     # 已经是中文（且不含假名/谚文）就不必再翻
     if target_lang.startswith("zh") and not KANA_RE.search(t) and not HANGUL_RE.search(t):
-        if _han_ratio(t) >= 0.35:
+        # 只要已经出现汉字就当作“译过了”：短句（"页{}"）按比例算会漏判，
+        # 反复翻会把中文再翻一遍，越翻越乱。
+        if HAN_RE.search(t) or _han_ratio(t) >= 0.35:
             return False
 
     # 资源名：无空格且带分隔符的纯 ASCII

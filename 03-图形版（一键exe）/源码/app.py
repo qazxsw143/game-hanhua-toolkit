@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -446,6 +446,28 @@ def run_gui() -> int:
     e_qps.insert(0, str(cfg.get("qps", 1.0)))
     e_port.insert(0, str(state["port"]))
 
+    ttk.Label(tab_cfg, text="Ren'Py 增强").grid(row=5, column=0, sticky="w", pady=(10, 0))
+    opt = ttk.Frame(tab_cfg)
+    opt.grid(row=5, column=1, columnspan=2, sticky="w", padx=8, pady=(10, 0))
+    var_font = tk.BooleanVar(value=bool(cfg.get("inject_font", True)))
+    var_tl = tk.BooleanVar(value=bool(cfg.get("merge_tl", True)))
+    ttk.Checkbutton(opt, text="自动换中文字体（不勾＝中文全是方框）",
+                    variable=var_font).pack(side="left")
+    ttk.Checkbutton(opt, text="合并游戏自带 tl 翻译",
+                    variable=var_tl).pack(side="left", padx=12)
+
+    def pick_font():
+        p = filedialog.askopenfilename(
+            title="选一款中文字体（.ttf/.ttc/.otf）",
+            filetypes=[("字体文件", "*.ttf *.ttc *.otf"), ("所有文件", "*.*")])
+        if p:
+            c1 = load_config()
+            c1["cjk_font"] = p
+            save_config(c1)
+            log_to(cfg_log)("已指定字体：%s" % p)
+
+    ttk.Button(opt, text="指定字体…", command=pick_font).pack(side="left", padx=12)
+
     cfg_log = tk.Text(tab_cfg, height=10, wrap="word", font=("Consolas", 9))
     cfg_log.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=(16, 0))
     tab_cfg.rowconfigure(7, weight=1)
@@ -478,6 +500,8 @@ def run_gui() -> int:
             state["port"] = c["port"]
         except ValueError:
             c["port"] = 8765
+        c["inject_font"] = bool(var_font.get())
+        c["merge_tl"] = bool(var_tl.get())
         c["last_game"] = str(state["game"]) if state["game"] else ""
         save_config(c)
         if not quiet:
@@ -514,6 +538,7 @@ def run_gui() -> int:
     tab_a = ttk.Frame(nb, padding=16)
     nb.add(tab_a, text=" 2. 文件汉化（RPG / 视觉小说） ")
     ttk.Label(tab_a, text="适用于 RPG Maker（XP~MZ）、Ren'Py、文本存在 json/csv/txt 里的游戏。\n"
+                          "Ren'Py 会自动做三件事：解包 .rpa、反编译只有 .rpyc 的剧本、换中文字体（不然是方框）。\n"
                           "改的是游戏文件本身，工具每次都会先做备份，随时可还原。",
               foreground="#555").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 12))
     ttk.Label(tab_a, text="游戏目录").grid(row=1, column=0, sticky="w")
@@ -963,6 +988,41 @@ def cli_prefill(argv) -> int:
     return prefill.main()
 
 
+def cli_selftest() -> int:
+    """无人值守自检：把结果同时打印并写进文件，用来验证打包后的 exe。"""
+    lines = []
+    def put(msg):
+        lines.append(str(msg))
+        print(msg, flush=True)
+
+    put("%s v%s (frozen=%s)" % (APP_NAME, VERSION, FROZEN))
+    put("python %s" % sys.version.split()[0])
+    try:
+        from gtcore.renpypatch import (  # noqa: F401
+            FONT_PATCH_FILE, decompile_rpyc_bytes, pick_cjk_font,
+            detect_font_names, unrpyc_available,
+        )
+        put("renpypatch import: OK")
+        put("unrpyc available: %s" % unrpyc_available())
+        font = pick_cjk_font(None)
+        put("cjk font: %s" % font)
+        put("font names demo: %s" % detect_font_names(['font "BRLNSDB.TTF"']))
+    except Exception as e:  # noqa: BLE001
+        put("renpypatch: FAIL %s" % e)
+    try:
+        from gtcore.engines import detect_engine
+        put("engine detect: %s" % detect_engine(HOME if Path(HOME).is_dir() else Path(".")))
+    except Exception as e:  # noqa: BLE001
+        put("engine: FAIL %s" % e)
+    out = HOME / "自检结果.txt"
+    try:
+        out.write_text("\n".join(lines), encoding="utf-8")
+        put("written -> %s" % out)
+    except OSError:
+        pass
+    return 0
+
+
 def cli_check() -> int:
     ok = True
     print("%s v%s  (frozen=%s)" % (APP_NAME, VERSION, FROZEN))
@@ -1148,6 +1208,8 @@ def main() -> int:
         return cli_prefill(argv[1:])
     if argv and argv[0] == "--check":
         return cli_check()
+    if argv and argv[0] == "--selftest":
+        return cli_selftest()
     if argv and argv[0] == "--launch":
         return cli_launch(argv[1:])
     if argv and argv[0] == "--doctor":

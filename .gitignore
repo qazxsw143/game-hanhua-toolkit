@@ -31,4 +31,6 @@ Thumbs.db
 03-图形版（一键exe）/源码/build/
 03-图形版（一键exe）/源码/dist/
 03-图形版（一键exe）/源码/*.pyc
+03-图形版（一键exe）/源码/work/
+work/
 运行日志.txt

@@ -56,6 +56,7 @@ class Pipeline:
             "units": 0,
             "unique": 0,
             "cached": 0,
+            "preset": 0,
             "translated": 0,
             "failed": 0,
             "written": 0,
@@ -109,6 +110,15 @@ class Pipeline:
             self.config.get("target_lang", "zh"),
         )
         glossary = load_glossary() if self.config.get("use_glossary", True) else {}
+        preset: dict[str, str] = {}
+        getter = getattr(self.adapter, "preset_translations", None)
+        if getter:
+            try:
+                preset = getter() or {}
+            except Exception:  # noqa: BLE001
+                preset = {}
+        if preset:
+            self.log("游戏自带翻译 %d 条，优先采用" % len(preset))
 
         texts: list[str] = []
         seen = set()
@@ -122,6 +132,10 @@ class Pipeline:
         for t in texts:
             if t in glossary:
                 result[t] = glossary[t]
+                continue
+            if t in preset:
+                result[t] = preset[t]
+                self.stats["preset"] += 1
                 continue
             hit = cache.get(t)
             if hit is not None:
@@ -235,6 +249,6 @@ class Pipeline:
         s = self.stats
         return (
             "引擎 %(engine)s｜文本 %(units)d 条（去重 %(unique)d）｜"
-            "新译 %(translated)d｜缓存 %(cached)d｜失败 %(failed)d｜"
+            "新译 %(translated)d｜缓存 %(cached)d｜自带 %(preset)d｜失败 %(failed)d｜"
             "接口调用 %(api_calls)d 次 / %(chars)d 字符｜写回 %(written)d 个文件"
         ) % s
