@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)
@@ -99,7 +99,7 @@ FromLanguage=en
 EnableTranslation=True
 
 [Behaviour]
-FallbackFontTextMeshPro=chinese_tmp_font
+FallbackFontTextMeshPro=
 OverrideFont=
 OverrideFontTextMeshPro=
 MaxCharactersPerTranslation=800
@@ -165,7 +165,7 @@ REQUIRED_INI = [
     ("Service", "FallbackEndpoint", ""),
     ("General", "EnableTranslation", "True"),
     ("General", "Language", "zh-CN"),
-    ("Behaviour", "FallbackFontTextMeshPro", "chinese_tmp_font"),
+    ("Behaviour", "FallbackFontTextMeshPro", ""),
     ("Behaviour", "MaxCharactersPerTranslation", "800"),
     ("Behaviour", "EnableBatching", "True"),
     ("Behaviour", "ReloadTranslationsOnFileChange", "True"),
