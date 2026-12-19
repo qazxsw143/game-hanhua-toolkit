@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "游戏汉化工具箱"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 HOME = Path(os.environ.get("GAMEHANHUA_HOME") or (Path(os.environ.get("APPDATA") or Path.home()) / "GameHanhuaToolkit"))
 HOME.mkdir(parents=True, exist_ok=True)

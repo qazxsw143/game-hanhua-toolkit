@@ -5,7 +5,7 @@
 ## 直接用
 
 到 [Releases](https://github.com/qazxsw143/game-hanhua-toolkit/releases/latest) 下载
-`GameHanhuaToolkit_v1.0.1.exe`，双击即可，**不需要装 Python**。
+`GameHanhuaToolkit_v1.0.2.exe`，双击即可，**不需要装 Python**。
 
 四个标签页：
 
@@ -24,7 +24,7 @@
 `.doorstop_version`、`chinese_tmp_font`、`开始游戏（本地翻译）.bat`、`开关汉化.bat`。游戏原有文件一个不改，
 存档不受影响；「卸载汉化」会把它们删干净。
 
-### 启动脚本做了什么（v1.0.1）
+### 启动脚本做了什么（v1.0.1 起）
 
 `开始游戏（本地翻译）.bat` 现在只是转调 `游戏汉化工具箱.exe --launch --game "%~dp0." --port 8765`，
 由 exe 依次完成：
